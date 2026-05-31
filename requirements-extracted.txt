@@ -1,0 +1,24 @@
+# extracted_core / data_provider runtime dependencies
+# 这些依赖只服务于从 daily_stock_analysis 迁移来的旁路能力
+
+fake-useragent
+tenacity
+requests
+
+# A 股行情与名称解析
+efinance
+akshare
+baostock
+
+# 美股兜底
+yfinance
+
+# 中文名称/拼音辅助，后续做名称查询时可能用到
+pypinyin
+
+# Optional：需要时再启用
+# tushare
+# pytdx
+# longbridge
+# tickflow
+apscheduler

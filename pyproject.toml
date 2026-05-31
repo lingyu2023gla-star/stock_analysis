@@ -1,0 +1,59 @@
+[project]
+name = "stock-analyst"
+version = "0.1.0"
+description = "Stock chart and market-context analysis tools."
+readme = "CLAUDE.md"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic",
+    "pydantic>=2",
+    "python-dotenv",
+    "Pillow",
+]
+
+[project.optional-dependencies]
+ui = [
+    "streamlit",
+]
+market = [
+    "akshare",
+    "baostock",
+    "efinance",
+    "fake-useragent",
+    "numpy",
+    "pandas",
+    "pypinyin",
+    "requests",
+    "tenacity",
+    "yfinance",
+]
+bot = [
+    "apscheduler",
+    "requests",
+]
+dev = [
+    "pytest",
+]
+all = [
+    "akshare",
+    "apscheduler",
+    "baostock",
+    "efinance",
+    "fake-useragent",
+    "numpy",
+    "pandas",
+    "pypinyin",
+    "pytest",
+    "requests",
+    "streamlit",
+    "tenacity",
+    "yfinance",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

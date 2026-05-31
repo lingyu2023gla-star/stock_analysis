@@ -1,0 +1,39 @@
+# Secrets and local environment
+.env
+*.env
+.env.*
+!.env.example
+!requirements.txt
+
+# Python caches and local tooling
+__pycache__/
+*.pyc
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Runtime output
+logs/
+reports/
+data/*.db
+*.db
+data/*state*.json
+
+# Local ad-hoc screenshots / manual test assets
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+
+# macOS
+.DS_Store
