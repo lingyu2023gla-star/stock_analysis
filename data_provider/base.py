@@ -1506,7 +1506,7 @@ class DataFetcherManager:
                 continue
 
         # 4. 所有数据源都失败
-        logger.warning(f"[股票名称] 所有数据源都无法获取 {stock_code} 的名称")
+        logger.debug(f"[股票名称] 所有数据源都无法获取 {stock_code} 的名称")
         return ""
 
     def get_belong_boards(self, stock_code: str) -> List[Dict[str, Any]]:

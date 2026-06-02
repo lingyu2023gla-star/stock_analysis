@@ -30,12 +30,15 @@ from typing import Any
 from stock_analyst.bot.config import BotConfig, ensure_bot_dirs, load_bot_config
 from stock_analyst.bot.notification import NotifyResult, send_notification
 from stock_analyst.bot.report_builder import (
+    BroadcastStockReport,
     build_broadcast_report,
     build_short_broadcast_report,
 )
 from stock_analyst.bot.state_store import prune_report_files, save_latest_run_state
 from stock_analyst.core.external_market_analyzer import analyze_external_market_by_code
-from stock_analyst.storage.models import ExternalMarketSummary
+from stock_analyst.decision.rules import assess_decision_from_context
+from stock_analyst.market.index_state import MarketIndexStateError, analyze_market_index_state
+from stock_analyst.storage.models import ExternalMarketSummary, MarketIndexState
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +51,14 @@ class BotRunResult:
     run_at: datetime
     stock_list: list[str]
     summaries: list[ExternalMarketSummary]
+    stock_reports: list[BroadcastStockReport]
     errors: list[dict[str, Any]]
     report_path: Path
     short_report_path: Path
     report_text: str
     short_report_text: str
+    market_state: MarketIndexState | None = None
+    market_state_error: str | None = None
     notify_result: NotifyResult | None = None
 
     @property
@@ -71,6 +77,7 @@ class BotRunResult:
             "stock_list": self.stock_list,
             "success_count": self.success_count,
             "error_count": self.error_count,
+            "market_state": _market_state_summary(self.market_state, self.market_state_error),
             "report_path": str(self.report_path),
             "short_report_path": str(self.short_report_path),
             "notification": (
@@ -117,8 +124,9 @@ def run_broadcast_once(
         send_notify,
     )
 
-    summaries: list[ExternalMarketSummary] = []
+    stock_reports: list[BroadcastStockReport] = []
     errors: list[dict[str, Any]] = []
+    market_state, market_state_error = _load_market_state()
 
     with ThreadPoolExecutor(max_workers=config.max_workers) as executor:
         future_map = {
@@ -130,8 +138,8 @@ def run_broadcast_once(
             code = future_map[future]
 
             try:
-                summary = future.result()
-                summaries.append(summary)
+                stock_report = future.result()
+                stock_reports.append(stock_report)
                 logger.info("Bot analysis success: code=%s", code)
 
             except Exception as exc:
@@ -143,7 +151,8 @@ def run_broadcast_once(
                     }
                 )
 
-    summaries = _sort_summaries_by_watchlist(summaries, config.stock_list)
+    stock_reports = _sort_stock_reports_by_watchlist(stock_reports, config.stock_list)
+    summaries = [item.summary for item in stock_reports]
 
     if not summaries and not config.send_on_empty:
         logger.warning("No successful summaries and BOT_SEND_ON_EMPTY=false")
@@ -152,12 +161,18 @@ def run_broadcast_once(
         summaries=summaries,
         errors=errors,
         run_at=run_at,
+        stock_reports=stock_reports,
+        market_state=market_state,
+        market_state_error=market_state_error,
     )
 
     short_report_text = build_short_broadcast_report(
         summaries=summaries,
         errors=errors,
         run_at=run_at,
+        stock_reports=stock_reports,
+        market_state=market_state,
+        market_state_error=market_state_error,
     )
 
     report_path, short_report_path = _save_reports(
@@ -190,11 +205,14 @@ def run_broadcast_once(
         run_at=run_at,
         stock_list=config.stock_list,
         summaries=summaries,
+        stock_reports=stock_reports,
         errors=errors,
         report_path=report_path,
         short_report_path=short_report_path,
         report_text=report_text,
         short_report_text=short_report_text,
+        market_state=market_state,
+        market_state_error=market_state_error,
         notify_result=notify_result,
     )
 
@@ -231,15 +249,36 @@ def _persist_run_state(config: BotConfig, result: BotRunResult) -> None:
         logger.exception("Failed to persist bot run state")
 
 
-def _analyze_one_stock(code: str) -> ExternalMarketSummary:
+def _analyze_one_stock(code: str) -> BroadcastStockReport:
     """
     分析单只股票。
 
     当前只返回 ExternalMarketSummary。
     compact_context 暂不写入报告，后续如需调试可扩展保存 JSON。
     """
-    summary, _context = analyze_external_market_by_code(code)
-    return summary
+    summary, context = analyze_external_market_by_code(code)
+    decision_assessment = None
+    try:
+        decision_assessment = assess_decision_from_context(context)
+    except Exception:
+        logger.exception("Failed to build bot decision assessment: code=%s", code)
+
+    return BroadcastStockReport(
+        summary=summary,
+        compact_context=context,
+        decision_assessment=decision_assessment,
+    )
+
+
+def _load_market_state() -> tuple[MarketIndexState | None, str | None]:
+    try:
+        return analyze_market_index_state(), None
+    except MarketIndexStateError as exc:
+        logger.warning("Bot market state unavailable: %s", exc)
+        return None, str(exc)
+    except Exception as exc:
+        logger.exception("Unexpected bot market state error")
+        return None, str(exc)
 
 
 def _send_broadcast_notification(
@@ -326,14 +365,30 @@ def _save_reports(
     return report_path, short_report_path
 
 
-def _sort_summaries_by_watchlist(
-    summaries: list[ExternalMarketSummary],
+def _sort_stock_reports_by_watchlist(
+    stock_reports: list[BroadcastStockReport],
     stock_list: list[str],
-) -> list[ExternalMarketSummary]:
+) -> list[BroadcastStockReport]:
     """按照 BOT_STOCK_LIST 原始顺序排序。"""
     order = {code.upper(): index for index, code in enumerate(stock_list)}
 
     return sorted(
-        summaries,
-        key=lambda item: order.get(item.ticker.upper(), 10_000),
+        stock_reports,
+        key=lambda item: order.get(item.summary.ticker.upper(), 10_000),
     )
+
+
+def _market_state_summary(
+    market_state: MarketIndexState | None,
+    market_state_error: str | None,
+) -> dict[str, Any] | None:
+    if market_state is None:
+        return {"error": market_state_error} if market_state_error else None
+    return {
+        "index_code": market_state.index_code,
+        "index_name": market_state.index_name,
+        "low_point_status": market_state.low_point_status,
+        "low_point_label": market_state.low_point_label,
+        "year_position_pct": market_state.year_position_pct,
+        "trend_label": market_state.trend_label,
+    }

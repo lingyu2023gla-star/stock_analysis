@@ -16,8 +16,9 @@ BaostockFetcher - 备用数据源 2 (Priority 3)
 
 import logging
 import re
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime
+from io import StringIO
 from typing import Optional, Generator
 
 import pandas as pd
@@ -102,7 +103,8 @@ class BaostockFetcher(BaseFetcher):
         
         try:
             # 登录 Baostock
-            login_result = bs.login()
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                login_result = bs.login()
             
             if login_result.error_code != '0':
                 raise DataFetchError(f"Baostock 登录失败: {login_result.error_msg}")
@@ -114,13 +116,14 @@ class BaostockFetcher(BaseFetcher):
         finally:
             # 确保登出，防止连接泄露
             try:
-                logout_result = bs.logout()
+                with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                    logout_result = bs.logout()
                 if logout_result.error_code == '0':
                     logger.debug("Baostock 登出成功")
                 else:
-                    logger.warning(f"Baostock 登出异常: {logout_result.error_msg}")
+                    logger.debug(f"Baostock 登出异常: {logout_result.error_msg}")
             except Exception as e:
-                logger.warning(f"Baostock 登出时发生错误: {e}")
+                logger.debug(f"Baostock 登出时发生错误: {e}")
     
     def _convert_stock_code(self, stock_code: str) -> str:
         """
@@ -314,7 +317,7 @@ class BaostockFetcher(BaseFetcher):
                             return name
                 
         except Exception as e:
-            logger.warning(f"Baostock 获取股票名称失败 {stock_code}: {e}")
+            logger.debug(f"Baostock 获取股票名称失败 {stock_code}: {e}")
         
         return None
     

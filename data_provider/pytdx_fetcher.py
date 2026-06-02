@@ -400,7 +400,10 @@ class PytdxFetcher(BaseFetcher):
                     return name
                 
         except Exception as e:
-            logger.warning(f"Pytdx 获取股票名称失败 {stock_code}: {e}")
+            if _looks_like_pytdx_connection_failure(e):
+                logger.debug("Pytdx 股票名称查询连接不可用，跳过: %s", stock_code)
+            else:
+                logger.warning(f"Pytdx 获取股票名称失败 {stock_code}: {e}")
         
         return None
     
@@ -443,6 +446,12 @@ class PytdxFetcher(BaseFetcher):
             logger.warning(f"Pytdx 获取实时行情失败 {stock_code}: {e}")
         
         return None
+
+
+
+def _looks_like_pytdx_connection_failure(exc: Exception) -> bool:
+    text = str(exc)
+    return "无法连接任何服务器" in text or "connect" in text.lower()
 
 
 if __name__ == "__main__":

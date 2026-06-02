@@ -143,6 +143,7 @@ class TushareFetcher(BaseFetcher):
         self._api: Optional[object] = None  # Tushare API 实例
         self.date_list: Optional[List[str]] = None  # 交易日列表缓存（倒序，最新日期在前）
         self._date_list_end: Optional[str] = None  # 缓存对应的截止日期，用于跨日刷新
+        self._stock_name_rate_limit_until: float = 0.0
 
         # 尝试初始化 API
         self._init_api()
@@ -580,6 +581,10 @@ class TushareFetcher(BaseFetcher):
         # 初始化缓存
         if not hasattr(self, '_stock_name_cache'):
             self._stock_name_cache = {}
+
+        if self._stock_name_rate_limit_until > time.time():
+            logger.debug("Tushare 股票名称查询处于限频冷却中，跳过: %s", stock_code)
+            return None
         
         try:
             # 速率限制检查
@@ -616,7 +621,11 @@ class TushareFetcher(BaseFetcher):
                 return name
             
         except Exception as e:
-            logger.warning(f"Tushare 获取股票名称失败 {stock_code}: {e}")
+            if _looks_like_tushare_rate_limit(e):
+                self._stock_name_rate_limit_until = time.time() + 65
+                logger.debug("Tushare 股票名称接口限频，后续 65 秒内跳过名称查询: %s", stock_code)
+            else:
+                logger.debug(f"Tushare 获取股票名称失败 {stock_code}: {e}")
         
         return None
     
@@ -1251,7 +1260,9 @@ class TushareFetcher(BaseFetcher):
             "70成本-高": round(cost_70_high, 4),
             "70集中度": round(concentration_70/100, 4)
         }
-
+def _looks_like_tushare_rate_limit(exc: Exception) -> bool:
+    text = str(exc)
+    return "频率超限" in text or "rate limit" in text.lower() or "limit" in text.lower()
 
 
 if __name__ == "__main__":

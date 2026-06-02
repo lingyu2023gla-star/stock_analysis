@@ -142,6 +142,7 @@ def run_scheduled_broadcast_once(
     )
 
     logger.info("定时自动播报完成：%s", result.to_summary_dict())
+    logger.info("定时自动播报短报：\n%s", result.short_report_text.strip())
     return result
 
 

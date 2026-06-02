@@ -15,10 +15,20 @@ stock_analyst/bot/report_builder.py
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from stock_analyst.storage.models import ExternalMarketSummary
+from stock_analyst.storage.models import DecisionAssessment, ExternalMarketSummary, MarketIndexState
+
+
+@dataclass
+class BroadcastStockReport:
+    """One stock item in the enriched broadcast report."""
+
+    summary: ExternalMarketSummary
+    compact_context: dict[str, Any]
+    decision_assessment: DecisionAssessment | None = None
 
 
 def build_broadcast_report(
@@ -26,6 +36,9 @@ def build_broadcast_report(
     errors: list[dict[str, Any]] | None = None,
     run_at: datetime | None = None,
     title: str = "📈 自动股票播报",
+    stock_reports: list[BroadcastStockReport] | None = None,
+    market_state: MarketIndexState | None = None,
+    market_state_error: str | None = None,
 ) -> str:
     """
     构建自动播报 Markdown 文本。
@@ -52,12 +65,17 @@ def build_broadcast_report(
     lines.extend(_build_overview(summaries, errors))
     lines.append("")
 
+    lines.extend(_format_market_state(market_state, market_state_error))
+    if market_state is not None or market_state_error:
+        lines.append("")
+
     if summaries:
         lines.append("## 个股摘要")
         lines.append("")
 
+        report_by_ticker = _reports_by_ticker(stock_reports)
         for index, summary in enumerate(summaries, start=1):
-            lines.extend(_format_summary_item(index, summary))
+            lines.extend(_format_summary_item(index, summary, report_by_ticker.get(summary.ticker.upper())))
             lines.append("")
 
     if errors:
@@ -83,6 +101,9 @@ def build_short_broadcast_report(
     run_at: datetime | None = None,
     title: str = "📈 自动股票播报",
     max_items: int = 5,
+    stock_reports: list[BroadcastStockReport] | None = None,
+    market_state: MarketIndexState | None = None,
+    market_state_error: str | None = None,
 ) -> str:
     """
     构建更短的播报文本，适合消息长度受限的通知渠道。
@@ -110,16 +131,26 @@ def build_short_broadcast_report(
     lines.extend(_build_overview(summaries, errors))
     lines.append("")
 
+    market_line = _format_short_market_state(market_state, market_state_error)
+    if market_line:
+        lines.append(market_line)
+        lines.append("")
+
+    report_by_ticker = _reports_by_ticker(stock_reports)
     for index, summary in enumerate(summaries[:max_items], start=1):
         direction = _direction_label(summary.direction)
         name = summary.name or summary.ticker
         price = _format_price(summary.price)
         confidence = _format_confidence(summary.confidence)
+        stock_report = report_by_ticker.get(summary.ticker.upper())
+        extra = _format_short_stock_extra(stock_report)
 
         lines.append(
             f"{index}. **{name}（{summary.ticker}）**｜{direction}｜价格 {price}｜置信度 {confidence}"
         )
         lines.append(f"   {summary.headline}")
+        if extra:
+            lines.append(f"   {extra}")
 
     if len(summaries) > max_items:
         lines.append("")
@@ -156,7 +187,11 @@ def _build_overview(
     ]
 
 
-def _format_summary_item(index: int, summary: ExternalMarketSummary) -> list[str]:
+def _format_summary_item(
+    index: int,
+    summary: ExternalMarketSummary,
+    stock_report: BroadcastStockReport | None = None,
+) -> list[str]:
     """格式化单只股票摘要。"""
     name = summary.name or summary.ticker
     direction = _direction_label(summary.direction)
@@ -173,6 +208,9 @@ def _format_summary_item(index: int, summary: ExternalMarketSummary) -> list[str
     lines.append(f"- 方向判断：{direction}")
     lines.append(f"- 置信度：{confidence}")
     lines.append(f"- 一句话结论：{summary.headline}")
+
+    if stock_report is not None:
+        lines.extend(_format_enriched_stock_lines(stock_report))
 
     if summary.key_observations:
         lines.append("- 关键观察：")
@@ -235,3 +273,153 @@ def _format_confidence(confidence: float | None) -> str:
 def _limit_items(items: list[str], max_items: int) -> list[str]:
     """限制列表输出数量。"""
     return items[:max_items]
+
+
+def _reports_by_ticker(stock_reports: list[BroadcastStockReport] | None) -> dict[str, BroadcastStockReport]:
+    reports = stock_reports or []
+    return {item.summary.ticker.upper(): item for item in reports}
+
+
+def _format_market_state(
+    market_state: MarketIndexState | None,
+    market_state_error: str | None,
+) -> list[str]:
+    if market_state is None and not market_state_error:
+        return []
+
+    lines = ["## 大盘状态"]
+    if market_state is None:
+        lines.append(f"- 查询失败：{market_state_error}")
+        return lines
+
+    position = (
+        f"{market_state.year_position_pct:.0%}"
+        if market_state.year_position_pct is not None
+        else "未知"
+    )
+    lines.append(f"- 指数：{market_state.index_name}")
+    lines.append(f"- 当前点位：{_format_price(market_state.price)}")
+    lines.append(f"- 全年位置：{position}｜{market_state.low_point_label}")
+    lines.append(f"- 趋势状态：{market_state.trend_label}")
+    lines.append(f"- 简述：{market_state.brief}")
+    return lines
+
+
+def _format_short_market_state(
+    market_state: MarketIndexState | None,
+    market_state_error: str | None,
+) -> str:
+    if market_state is None:
+        return f"大盘状态：查询失败（{market_state_error}）" if market_state_error else ""
+    position = (
+        f"{market_state.year_position_pct:.0%}"
+        if market_state.year_position_pct is not None
+        else "未知"
+    )
+    return (
+        f"大盘状态：{market_state.index_name} {market_state.low_point_label}"
+        f"｜全年位置 {position}｜{market_state.trend_label}"
+    )
+
+
+def _format_enriched_stock_lines(stock_report: BroadcastStockReport) -> list[str]:
+    context = stock_report.compact_context or {}
+    assessment = stock_report.decision_assessment
+    sr = _dict(context.get("support_resistance"))
+    risk_label = _risk_label(assessment)
+    support = _format_price(_to_float(sr.get("support_level")))
+    resistance = _format_price(_to_float(sr.get("resistance_level")))
+    low_text = _low_location_text(sr)
+
+    lines = [
+        f"- 风险等级：{risk_label}",
+        f"- 关键支撑/压力：{support} / {resistance}",
+        f"- 低位判断：{low_text}",
+    ]
+
+    if assessment is not None:
+        lines.append(
+            "- 持仓决策摘要（未结合个人持仓）："
+            f"{_decision_stance_label(assessment.final_stance)}；{assessment.summary}"
+        )
+        lines.append(
+            "- 周期/进场："
+            f"{_enum_value(assessment.stock_cycle.stage)} / "
+            f"{_enum_value(assessment.entry_conditions.overall_status)}"
+        )
+
+    return lines
+
+
+def _format_short_stock_extra(stock_report: BroadcastStockReport | None) -> str:
+    if stock_report is None:
+        return ""
+    context = stock_report.compact_context or {}
+    sr = _dict(context.get("support_resistance"))
+    assessment = stock_report.decision_assessment
+    items = [
+        f"风险：{_risk_label(assessment)}",
+        f"支撑/压力：{_format_price(_to_float(sr.get('support_level')))}/{_format_price(_to_float(sr.get('resistance_level')))}",
+        f"低位：{_low_location_text(sr)}",
+    ]
+    if assessment is not None:
+        items.append(f"决策：{_decision_stance_label(assessment.final_stance)}")
+    return "｜".join(items)
+
+
+def _risk_label(assessment: DecisionAssessment | None) -> str:
+    if assessment is None:
+        return "未知"
+    if assessment.risk_checklist.hard_blocks:
+        return "高"
+    warning_count = len(assessment.risk_checklist.warnings)
+    if warning_count >= 2:
+        return "中高"
+    if warning_count == 1:
+        return "中"
+    if _enum_value(assessment.final_stance) in {"avoid", "reduce_risk"}:
+        return "中高"
+    return "低"
+
+
+def _low_location_text(sr: dict[str, Any]) -> str:
+    rebound = _to_float(sr.get("rebound_from_recent_low_pct"))
+    recent_low = _to_float(sr.get("recent_low"))
+    if rebound is None:
+        return "缺少近期低点数据"
+    low = f"近期低点 {recent_low:.2f}" if recent_low is not None else "近期低点"
+    if rebound <= 5:
+        return f"接近低位（{low}，反弹 {rebound:.2f}%）"
+    if rebound <= 12:
+        return f"低位附近（{low}，反弹 {rebound:.2f}%）"
+    return f"已脱离低位（{low}，反弹 {rebound:.2f}%）"
+
+
+def _decision_stance_label(value: Any) -> str:
+    mapping = {
+        "avoid": "回避",
+        "watch": "观察",
+        "wait_for_confirmation": "等待确认",
+        "qualified_watchlist": "纳入观察池",
+        "hold_with_risk_control": "持有控风险",
+        "reduce_risk": "降低风险",
+    }
+    raw = _enum_value(value)
+    return mapping.get(raw, raw)
+
+
+def _enum_value(value: Any) -> str:
+    return getattr(value, "value", str(value))
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _to_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None

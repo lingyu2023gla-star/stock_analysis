@@ -20,7 +20,7 @@ from pathlib import Path
 from stock_analyst.config import get_secret_or_env, load_settings
 
 
-DEFAULT_SCHEDULE_TIMES = ["09:35", "11:35", "14:55"]
+DEFAULT_SCHEDULE_TIMES = ["09:35", "11:35", "14:55", "15:30"]
 DEFAULT_TIMEZONE = "Asia/Shanghai"
 
 
